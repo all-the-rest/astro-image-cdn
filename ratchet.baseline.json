@@ -18,7 +18,7 @@
     },
     "unverified-commits": {
       "value": 1,
-      "reason": "pre-existing drift: 1 history commit (5828bb9, .codegraph/.gitignore) has no Verify: footer; rewriting history is blocked by ruleset GH013, so the fixed baseline records the actual count; this commit carries a Verify: footer so the count stops moving"
+      "reason": "pre-existing drift: 1 history commit (5828bb9) has no Verify: footer; rewriting history is blocked by ruleset GH013, so the fixed baseline records the actual count; this commit carries a Verify: footer so the count stops moving"
     }
   }
 }
