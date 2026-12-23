@@ -48,7 +48,7 @@ const imgAttributes: Record<string, unknown> = { ...fallback.attributes };
 // `srcSet` cannot add a second attribute next to the pipeline's own.
 const reservedAttributes = new Set([
   "src", "srcset", "width", "height", "style", "alt", "sizes", "pictureclass", "classlist",
-  "widths", "formats", "quality", "webpeffort", "avifeffort", "baseurl",
+  "widths", "formats", "quality", "webpeffort", "avifeffort", "baseurl", "baseurlgroups",
 ]);
 for (const [key, value] of Object.entries(forwarded)) {
   if (!reservedAttributes.has(key.toLowerCase())) imgAttributes[key] = value;

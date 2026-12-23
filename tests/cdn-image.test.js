@@ -256,6 +256,7 @@ test("CdnImage forwards presentation attributes to the img only", async (t) => {
     'formats="png"',
     'quality="10"',
     'baseUrl="https://evil.test"',
+    'baseUrlGroups="[]"',
   ].join(" "));
   await buildProject(rootDir);
 
@@ -282,7 +283,7 @@ test("CdnImage forwards presentation attributes to the img only", async (t) => {
   assert.equal((img.match(/\ssrcset="/gi) ?? []).length, 1, "the img must carry exactly one srcset attribute");
   assert.equal(/\/camel\.webp/.test(img), false, "the caller srcSet must not survive");
   // Pipeline prop names are ignored even though the index signature accepts them.
-  for (const name of ["widths", "formats", "quality", "baseUrl"]) {
+  for (const name of ["widths", "formats", "quality", "baseUrl", "baseUrlGroups"]) {
     assert.equal(new RegExp(`\\s${name}="`).test(img), false, `${name} must not reach the img`);
   }
   // The wrapper keeps only its own class; presentation attributes stay on the <img>.
@@ -302,7 +303,7 @@ test("CdnImage export surface builds on Astro's img attributes and no pipeline p
     types: "./src/cdn-image.d.ts",
     import: "./src/CdnImage.astro",
   });
-  assert.equal(pkg.version, "0.5.1");
+  assert.equal(pkg.version, "0.6.0");
 
   const source = await readFile(path.join(packageRoot, "src", "CdnImage.astro"), "utf8");
   const types = await readFile(path.join(packageRoot, "src", "cdn-image.d.ts"), "utf8");

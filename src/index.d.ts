@@ -33,15 +33,29 @@ interface AstroImageCdnBaseOptions {
   concurrency?: number;
 }
 
+export interface AstroImageCdnBaseUrlGroup {
+  /**
+   * Leading variant-path prefixes served by this group's baseUrl, for example
+   * ["a"] or ["a0", "a1"]. The longest matching prefix wins.
+   */
+  prefixes: string[];
+  /** Public HTTP(S) CDN origin and optional path prefix for matching variants. */
+  baseUrl: string;
+}
+
 export type AstroImageCdnOptions = AstroImageCdnBaseOptions & (
   | {
-      /** Public HTTP(S) CDN origin and optional path prefix. */
+      /** Public HTTP(S) CDN origin and optional path prefix; the fallback for unmatched variants. */
       baseUrl: string;
+      /** Additional origins selected by the variant path's leading prefix. */
+      baseUrlGroups?: AstroImageCdnBaseUrlGroup[];
       devOnly?: false;
     }
   | {
       /** Optional because development assets are served locally in dev-only mode. */
       baseUrl?: string;
+      /** Additional origins selected by the variant path's leading prefix. Unused in dev mode. */
+      baseUrlGroups?: AstroImageCdnBaseUrlGroup[];
       /** Enable only for `astro dev`; build, preview, and sync leave Astro's image service unchanged. */
       devOnly: true;
     }

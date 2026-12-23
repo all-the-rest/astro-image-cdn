@@ -7,21 +7,54 @@ import { installDevAssetMiddleware } from "./dev-server.js";
 
 const serviceEntrypoint = fileURLToPath(new URL("./service.js", import.meta.url));
 
-function normalizeBaseUrl(baseUrl) {
+function normalizeBaseUrl(baseUrl, optionName = "baseUrl") {
   let url;
   try {
     url = new URL(baseUrl);
   } catch {
-    throw new TypeError("astroImageCdn requires an absolute http(s) baseUrl");
+    throw new TypeError(`astroImageCdn requires an absolute http(s) ${optionName}`);
   }
   const authority = baseUrl.match(/^[a-z][a-z\d+.-]*:\/\/([^/?#]*)/i)?.[1] ?? "";
   if (url.username || url.password || authority.includes("@")) {
-    throw new TypeError("baseUrl must not include username or password credentials");
+    throw new TypeError(`${optionName} must not include username or password credentials`);
   }
   if (!["http:", "https:"].includes(url.protocol) || url.search || url.hash) {
-    throw new TypeError("baseUrl must be an http(s) origin/path without a query or fragment");
+    throw new TypeError(`${optionName} must be an http(s) origin/path without a query or fragment`);
   }
   return url.toString().replace(/\/$/, "");
+}
+
+function normalizeBaseUrlGroups(baseUrlGroups) {
+  if (baseUrlGroups === undefined) return undefined;
+  if (!Array.isArray(baseUrlGroups) || baseUrlGroups.length === 0) {
+    throw new TypeError("astroImageCdn baseUrlGroups must be a non-empty array of { prefixes, baseUrl } groups");
+  }
+
+  const seenPrefixes = new Set();
+  return baseUrlGroups.map((group, groupIndex) => {
+    const groupName = `baseUrlGroups[${groupIndex}]`;
+    if (!group || typeof group !== "object" || Array.isArray(group)) {
+      throw new TypeError(`astroImageCdn ${groupName} must be an object with prefixes and baseUrl`);
+    }
+    if (typeof group.baseUrl !== "string") {
+      throw new TypeError(`astroImageCdn ${groupName}.baseUrl must be a string`);
+    }
+    const normalizedBaseUrl = normalizeBaseUrl(group.baseUrl, `${groupName}.baseUrl`);
+    if (!Array.isArray(group.prefixes) || group.prefixes.length === 0) {
+      throw new TypeError(`astroImageCdn ${groupName}.prefixes must be a non-empty array of non-empty strings`);
+    }
+    const prefixes = group.prefixes.map((prefix, prefixIndex) => {
+      if (typeof prefix !== "string" || prefix.length === 0) {
+        throw new TypeError(`astroImageCdn ${groupName}.prefixes[${prefixIndex}] must be a non-empty string`);
+      }
+      if (seenPrefixes.has(prefix)) {
+        throw new TypeError(`astroImageCdn ${groupName}.prefixes[${prefixIndex}] duplicates prefix ${JSON.stringify(prefix)}; each prefix may appear in only one baseUrlGroups group`);
+      }
+      seenPrefixes.add(prefix);
+      return prefix;
+    });
+    return { prefixes, baseUrl: normalizedBaseUrl };
+  });
 }
 
 function resolveDirectories(rootDir, options) {
@@ -82,6 +115,7 @@ export default function astroImageCdn(options) {
     throw new TypeError("astroImageCdn requires a baseUrl unless devOnly is true");
   }
   const baseUrl = typeof options.baseUrl === "string" ? normalizeBaseUrl(options.baseUrl) : "";
+  const baseUrlGroups = normalizeBaseUrlGroups(options.baseUrlGroups);
   const { webpEffort, avifEffort } = resolveEncoderEfforts(options);
   const verification = resolveVerification(options);
   let projectRoot;
@@ -110,6 +144,7 @@ export default function astroImageCdn(options) {
           outputDir,
           cacheDir,
           baseUrl,
+          ...(baseUrlGroups ? { baseUrlGroups } : {}),
           widths: options.widths ?? DEFAULT_IMAGE_WIDTHS,
           formats: options.formats ?? DEFAULT_IMAGE_FORMATS,
           quality: options.quality ?? 75,

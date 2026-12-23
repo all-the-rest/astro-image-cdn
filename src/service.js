@@ -371,6 +371,20 @@ function findVariant(image, width, format) {
   return variants.find((variant) => variant.width >= width) ?? variants.at(-1);
 }
 
+function variantBaseUrl(config, variantFile) {
+  let matchingPrefix = "";
+  let matchingBaseUrl = config.baseUrl;
+  for (const group of config.baseUrlGroups ?? []) {
+    for (const prefix of group.prefixes) {
+      if (prefix.length > matchingPrefix.length && variantFile.startsWith(prefix)) {
+        matchingPrefix = prefix;
+        matchingBaseUrl = group.baseUrl;
+      }
+    }
+  }
+  return matchingBaseUrl;
+}
+
 function imageUrl(options, imageConfig, width) {
   const config = imageConfig.service.config;
   const image = resolveImage(options, imageConfig);
@@ -380,7 +394,7 @@ function imageUrl(options, imageConfig, width) {
     throw new Error(`astro-image-cdn has no ${format} variant for ${image.source}. Add the format to the integration's formats option.`);
   }
   const variantPath = variant.file.split("/").map(encodeURIComponent).join("/");
-  return config.devMode ? `${DEV_ASSET_PREFIX}${variantPath}` : `${config.baseUrl}/${variantPath}`;
+  return config.devMode ? `${DEV_ASSET_PREFIX}${variantPath}` : `${variantBaseUrl(config, variant.file)}/${variantPath}`;
 }
 
 const service = {

@@ -246,6 +246,96 @@ test("batches concurrent native requests and processes each source once before r
   assert.deepEqual(Object.keys(manifest.images).sort(), ["src/images/first.png", "src/images/second.png"]);
 });
 
+async function createBaseUrlGroupFixture(t) {
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), "astro-image-cdn-service-base-url-groups-"));
+  t.after(() => rm(rootDir, { recursive: true, force: true }));
+  const sourceDir = path.join(rootDir, "src", "images");
+  await mkdir(sourceDir, { recursive: true });
+  const sourcePath = path.join(sourceDir, "photo.png");
+  await sharp({ create: { width: 64, height: 32, channels: 3, background: "#527faa" } }).png().toFile(sourcePath);
+
+  const baseConfig = {
+    rootDir,
+    sources: [sourceDir],
+    outputDir: path.join(rootDir, ".imagedist"),
+    cacheDir: path.join(rootDir, ".astro-image-cdn"),
+    widths: [32],
+    formats: ["webp"],
+    quality: 75,
+    concurrency: 1,
+    dangerouslyProcessSVG: false,
+    includeSourceFormat: false,
+    includeNativeWidth: false,
+    autoRotate: false,
+    baseUrl: "https://fallback.example.test",
+    devMode: false,
+  };
+  const options = {
+    src: { src: `/@fs/${sourcePath}`, fsPath: sourcePath, width: 64, height: 32, format: "png" },
+    width: 32,
+    height: 16,
+    format: "webp",
+  };
+  const imageConfigFor = (overrides = {}) => ({ service: { config: { ...baseConfig, ...overrides } } });
+
+  const fallbackUrl = await imageService.getURL(options, imageConfigFor());
+  const manifest = JSON.parse(await readFile(path.join(rootDir, ".astro-image-cdn", "manifest.json"), "utf8"));
+  const variantFile = manifest.images["src/images/photo.png"].variants[0].file;
+  return { options, imageConfigFor, fallbackUrl, variantFile, hashDirectory: variantFile.split("/")[0] };
+}
+
+test("baseUrlGroups keeps baseUrl as the fallback for unmatched variant paths", async (t) => {
+  const { options, imageConfigFor, fallbackUrl, variantFile } = await createBaseUrlGroupFixture(t);
+
+  assert.equal(fallbackUrl, `https://fallback.example.test/${variantFile}`);
+  assert.equal(
+    await imageService.getURL(options, imageConfigFor({
+      baseUrlGroups: [{ prefixes: ["zz"], baseUrl: "https://unmatched.example.test" }],
+    })),
+    `https://fallback.example.test/${variantFile}`,
+  );
+});
+
+test("baseUrlGroups serves a variant from the single matching group", async (t) => {
+  const { options, imageConfigFor, variantFile, hashDirectory } = await createBaseUrlGroupFixture(t);
+
+  assert.equal(
+    await imageService.getURL(options, imageConfigFor({
+      baseUrlGroups: [{ prefixes: [hashDirectory], baseUrl: "https://single.example.test" }],
+    })),
+    `https://single.example.test/${variantFile}`,
+  );
+});
+
+test("baseUrlGroups lets the longest matching prefix win across groups and ordering", async (t) => {
+  const { options, imageConfigFor, variantFile, hashDirectory } = await createBaseUrlGroupFixture(t);
+  const firstCharacter = hashDirectory.slice(0, 1);
+  const twoCharacters = hashDirectory.slice(0, 2);
+
+  for (const groups of [
+    [
+      { prefixes: [firstCharacter], baseUrl: "https://first.example.test" },
+      { prefixes: [twoCharacters], baseUrl: "https://longest.example.test" },
+    ],
+    [
+      { prefixes: [twoCharacters], baseUrl: "https://longest.example.test" },
+      { prefixes: [firstCharacter], baseUrl: "https://first.example.test" },
+    ],
+  ]) {
+    assert.equal(
+      await imageService.getURL(options, imageConfigFor({ baseUrlGroups: groups })),
+      `https://longest.example.test/${variantFile}`,
+    );
+  }
+
+  assert.equal(
+    await imageService.getURL(options, imageConfigFor({
+      baseUrlGroups: [{ prefixes: [firstCharacter], baseUrl: "https://first.example.test" }],
+    })),
+    `https://first.example.test/${variantFile}`,
+  );
+});
+
 test("reprocesses a requested dev image after its source changes and keeps warm requests cached", async (t) => {
   const rootDir = await mkdtemp(path.join(os.tmpdir(), "astro-image-cdn-service-dev-refresh-"));
   t.after(() => rm(rootDir, { recursive: true, force: true }));

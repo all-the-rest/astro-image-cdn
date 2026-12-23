@@ -49,6 +49,69 @@ test("rejects CDN base URLs containing credentials without echoing them", () => 
   }
 });
 
+test("validates and normalizes baseUrlGroups as serializable prefix-to-origin data", async (t) => {
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), "astro-image-cdn-base-url-groups-"));
+  t.after(() => rm(rootDir, { recursive: true, force: true }));
+  const baseUrl = "https://cdn.example.test";
+  const cases = [
+    {
+      groups: [{ prefixes: ["a"], baseUrl: "ftp://cdn.example.test" }],
+      message: /baseUrlGroups\[0\]\.baseUrl must be an http\(s\) origin\/path without a query or fragment/,
+    },
+    {
+      groups: [{ prefixes: ["a"], baseUrl: "https://user:secret@cdn.example.test" }],
+      message: /baseUrlGroups\[0\]\.baseUrl must not include username or password credentials/,
+    },
+    {
+      groups: [
+        { prefixes: ["a"], baseUrl: "https://a.example.test" },
+        { prefixes: ["a0", "a"], baseUrl: "https://a0.example.test" },
+      ],
+      message: /baseUrlGroups\[1\]\.prefixes\[1\] duplicates prefix "a"/,
+    },
+    {
+      groups: [{ prefixes: [], baseUrl: "https://a.example.test" }],
+      message: /baseUrlGroups\[0\]\.prefixes must be a non-empty array of non-empty strings/,
+    },
+    {
+      groups: [{ prefixes: [""], baseUrl: "https://a.example.test" }],
+      message: /baseUrlGroups\[0\]\.prefixes\[0\] must be a non-empty string/,
+    },
+    {
+      groups: [],
+      message: /baseUrlGroups must be a non-empty array/,
+    },
+  ];
+
+  for (const { groups, message } of cases) {
+    assert.throws(
+      () => astroImageCdn({ baseUrl, baseUrlGroups: groups }),
+      (error) => error instanceof TypeError && message.test(error.message),
+    );
+  }
+
+  const integration = astroImageCdn({
+    baseUrl,
+    baseUrlGroups: [
+      { prefixes: ["a"], baseUrl: "https://a.example.test/" },
+      { prefixes: ["a0", "a1"], baseUrl: "https://a01.example.test" },
+    ],
+  });
+  let captured;
+  integration.hooks["astro:config:setup"]({
+    config: { root: pathToFileURL(`${rootDir}${path.sep}`), image: {} },
+    command: "build",
+    updateConfig(update) { captured = update; },
+  });
+  const config = captured.image.service.config;
+  assert.equal(config.baseUrl, baseUrl);
+  assert.deepEqual(config.baseUrlGroups, [
+    { prefixes: ["a"], baseUrl: "https://a.example.test" },
+    { prefixes: ["a0", "a1"], baseUrl: "https://a01.example.test" },
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(config.baseUrlGroups)), config.baseUrlGroups);
+});
+
 test("build setup does not scan sources or modify a pre-existing public manifest", async (t) => {
   const rootDir = await mkdtemp(path.join(os.tmpdir(), "astro-image-cdn-legacy-manifest-"));
   t.after(() => rm(rootDir, { recursive: true, force: true }));

@@ -67,7 +67,7 @@ Its props are `src` (an imported local image via Astro assets), `alt`, optional 
   loading="eager" data-pswp-width={1200} data-pswp-height={800} />
 ```
 
-There are no per-image width, format, quality, effort, or `baseUrl` props. Widths, formats and their order, quality, encoder efforts, `baseUrl`, and the dev/build URL mapping all come from the integration configuration. Pipeline prop names (`widths`, `formats`, `quality`, `webpEffort`, `avifEffort`, `baseUrl`) and the reserved attributes `src`, `srcSet`, `width`, `height`, `style`, `alt`, `sizes` and `pictureClass` are ignored when a caller passes them — case-insensitively — even though the component's `[key: string]: unknown` index signature accepts them at the type level. The component emits no styles and renders only `<picture>` with one `<source>` per configured format (AVIF then WebP by default) followed by an `<img>` fallback in the last configured format. Project-relative string paths are not supported because Astro's public image APIs require imports; import the image instead. The integration must be active (not `devOnly` during a build).
+There are no per-image width, format, quality, effort, or `baseUrl` props. Widths, formats and their order, quality, encoder efforts, `baseUrl`, and the dev/build URL mapping all come from the integration configuration. Pipeline prop names (`widths`, `formats`, `quality`, `webpEffort`, `avifEffort`, `baseUrl`, `baseUrlGroups`) and the reserved attributes `src`, `srcSet`, `width`, `height`, `style`, `alt`, `sizes` and `pictureClass` are ignored when a caller passes them — case-insensitively — even though the component's `[key: string]: unknown` index signature accepts them at the type level. The component emits no styles and renders only `<picture>` with one `<source>` per configured format (AVIF then WebP by default) followed by an `<img>` fallback in the last configured format. Project-relative string paths are not supported because Astro's public image APIs require imports; import the image instead. The integration must be active (not `devOnly` during a build).
 
 For a locally linked package that should affect development only, set `devOnly: true`:
 
@@ -79,11 +79,28 @@ astroImageCdn({
 
 With this option, `astro dev` installs the image service and local asset route, while `astro build`, preview, and sync leave Astro's configured image service unchanged and do not invoke this package's image processor.
 
+### Multiple CDN origins
+
+When variants are spread across several hosts, map variant-path prefixes to origins with `baseUrlGroups`. A variant path starts with the two hex characters of its content-addressed hash directory, so a prefix such as `"a"` covers every `a0`–`af` directory while `"a0"` narrows it to one:
+
+```js
+astroImageCdn({
+  baseUrl: "https://images.example.com",
+  baseUrlGroups: [
+    { prefixes: ["a"], baseUrl: "https://a.images.example.com" },
+    { prefixes: ["a0", "a1"], baseUrl: "https://a01.images.example.com" },
+  ],
+});
+```
+
+`/a0/<hash>_256.webp` is then served from `https://a01.images.example.com/a0/<hash>_256.webp` because the longest matching prefix wins, `/a2/...` from `https://a.images.example.com`, and `/b1/...` from the fallback `baseUrl`. The mapping is plain JSON-serializable data (strings and arrays, no functions), so it survives Astro's image service config serialization. Every group `baseUrl` is validated like the top-level one, and each group needs at least one non-empty prefix; prefixes must be unique across groups and the group list must not be empty. Development serves all variants locally and ignores the groups.
+
 ## Options
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `baseUrl` | required unless `devOnly: true` | Public HTTP(S) CDN origin and optional path prefix. Usernames and passwords are rejected. It is not used by the local dev asset route. |
+| `baseUrl` | required unless `devOnly: true` | Public HTTP(S) CDN origin and optional path prefix; the fallback origin for variants that match no group. Usernames and passwords are rejected. It is not used by the local dev asset route. |
+| `baseUrlGroups` | none | Additional origins selected by the variant path's leading prefix, as `[{ prefixes: ["a0", "a1"], baseUrl: "https://a.example.com" }]`. The longest matching prefix wins. Every group `baseUrl` is validated like `baseUrl`; prefixes must be non-empty and unique across groups. |
 | `sources` | `["src"]` | Project-root-relative directories from which imported local images may be requested. No startup pre-scan is performed. |
 | `outputDir` | `".imagedist"` | Persistent generated variants, relative to the project root. |
 | `cacheDir` | `".astro-image-cdn"` | Private manifest and incremental fingerprints, relative to the project root. |

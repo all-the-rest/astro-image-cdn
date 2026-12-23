@@ -9,6 +9,10 @@ import CdnImage, { type CdnImageProps } from "../src/cdn-image.js";
 
 const options: AstroImageCdnOptions = {
   baseUrl: "https://images.example.com/site",
+  baseUrlGroups: [
+    { prefixes: ["a"], baseUrl: "https://a.images.example.com" },
+    { prefixes: ["a0", "a1"], baseUrl: "https://a01.images.example.com" },
+  ],
   sources: ["src"],
   widths: [320, 640],
   formats: ["avif", "webp"],
