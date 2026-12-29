@@ -49,6 +49,21 @@ test("rejects CDN base URLs containing credentials without echoing them", () => 
   }
 });
 
+test("rejects empty and populated query/fragment delimiters in every CDN base URL", () => {
+  for (const suffix of ["?", "#", "?x=1", "#fragment"]) {
+    const invalid = "https://cdn.example.test/images" + suffix;
+    assert.throws(() => astroImageCdn({ baseUrl: invalid }), /without a query or fragment/);
+    assert.throws(() => astroImageCdn({
+      baseUrl: "https://cdn.example.test",
+      baseUrlGroups: [{ prefixes: ["a"], baseUrl: invalid }],
+    }), /baseUrlGroups\[0\]\.baseUrl.*without a query or fragment/);
+  }
+  assert.doesNotThrow(() => astroImageCdn({
+    baseUrl: "https://cdn.example.test/images%23%3F",
+    baseUrlGroups: [{ prefixes: ["a"], baseUrl: "https://a.example.test/images/" }],
+  }));
+});
+
 test("validates and normalizes baseUrlGroups as serializable prefix-to-origin data", async (t) => {
   const rootDir = await mkdtemp(path.join(os.tmpdir(), "astro-image-cdn-base-url-groups-"));
   t.after(() => rm(rootDir, { recursive: true, force: true }));

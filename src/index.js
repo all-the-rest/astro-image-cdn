@@ -18,7 +18,7 @@ function normalizeBaseUrl(baseUrl, optionName = "baseUrl") {
   if (url.username || url.password || authority.includes("@")) {
     throw new TypeError(`${optionName} must not include username or password credentials`);
   }
-  if (!["http:", "https:"].includes(url.protocol) || url.search || url.hash) {
+  if (!["http:", "https:"].includes(url.protocol) || /[?#]/.test(url.href)) {
     throw new TypeError(`${optionName} must be an http(s) origin/path without a query or fragment`);
   }
   return url.toString().replace(/\/$/, "");
