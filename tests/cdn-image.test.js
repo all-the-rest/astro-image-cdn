@@ -303,7 +303,7 @@ test("CdnImage export surface builds on Astro's img attributes and no pipeline p
     types: "./src/cdn-image.d.ts",
     import: "./src/CdnImage.astro",
   });
-  assert.equal(pkg.version, "0.6.0");
+  assert.equal(pkg.version, "0.6.1");
 
   const source = await readFile(path.join(packageRoot, "src", "CdnImage.astro"), "utf8");
   const types = await readFile(path.join(packageRoot, "src", "cdn-image.d.ts"), "utf8");
