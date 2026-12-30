@@ -181,6 +181,99 @@ test("warm stat verification avoids reading unchanged sources and variants", asy
   assert.deepEqual(afterStats.map(({ mtimeMs }) => mtimeMs), beforeStats.map(({ mtimeMs }) => mtimeMs));
 });
 
+test("checkpoints completed state so an interrupted run resumes warm", async (t) => {
+  const { rootDir, sourcePath } = await createProject();
+  t.after(() => rm(rootDir, { recursive: true, force: true }));
+  const options = {
+    rootDir,
+    sources: ["src"],
+    outputDir: ".imagedist",
+    cacheDir: ".astro-image-cdn",
+    widths: [256],
+    formats: ["webp"],
+    includeSourceFormat: false,
+    includeNativeWidth: false,
+  };
+  const secondPath = path.join(path.dirname(sourcePath), "zz-second.png");
+  await writeFile(secondPath, "not an image");
+  await assert.rejects(() => processImages(options));
+
+  const manifestPath = path.join(rootDir, ".astro-image-cdn", "manifest.json");
+  const cachePath = path.join(rootDir, ".astro-image-cdn", "cache.json");
+  const firstEntry = JSON.parse(await readFile(manifestPath, "utf8")).images["src/images/sample.png"];
+  assert.ok(firstEntry?.variants?.length > 0);
+  const firstCache = JSON.parse(await readFile(cachePath, "utf8")).sources["src/images/sample.png"];
+  assert.ok(Number.isSafeInteger(firstCache.sourceSize) && typeof firstCache.sourceMtimeNs === "string");
+
+  await sharp({ create: { width: 600, height: 300, channels: 3, background: "#4b8" } }).png().toFile(secondPath);
+  const variantPaths = firstEntry.variants.map(({ file }) => path.join(rootDir, ".imagedist", file));
+  await chmod(sourcePath, 0o000);
+  await Promise.all(variantPaths.map((filePath) => chmod(filePath, 0o000)));
+
+  const resumed = await processImages(options);
+  assert.equal(resumed.processed, 1);
+  assert.equal(resumed.skipped, 1);
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  assert.ok(manifest.images["src/images/zz-second.png"]);
+  assert.ok(manifest.images["src/images/sample.png"].variants.every(({ size, mtimeNs }) =>
+    Number.isSafeInteger(size) && typeof mtimeNs === "string"));
+});
+
+test("multi-chunk checkpoints preserve warm state on no-op, failure and cleanup", async (t) => {
+  const { rootDir, sourcePath } = await createProject();
+  const sourceDir = path.dirname(sourcePath);
+  t.after(() => rm(rootDir, { recursive: true, force: true }));
+  const options = {
+    rootDir,
+    sources: ["src"],
+    outputDir: ".imagedist",
+    cacheDir: ".astro-image-cdn",
+    widths: [16],
+    formats: ["webp"],
+    includeSourceFormat: false,
+    includeNativeWidth: false,
+  };
+  const paths = [];
+  for (let index = 0; index < 9; index++) {
+    const filePath = path.join(sourceDir, `img-${String(index).padStart(2, "0")}.png`);
+    await sharp({ create: { width: 20, height: 20, channels: 3, background: "#a3c" } }).png().toFile(filePath);
+    paths.push(filePath);
+  }
+  const manifestPath = path.join(rootDir, ".astro-image-cdn", "manifest.json");
+  const cachePath = path.join(rootDir, ".astro-image-cdn", "cache.json");
+  const manifestKeys = async () => Object.keys(JSON.parse(await readFile(manifestPath, "utf8")).images);
+  const cacheKeys = async () => Object.keys(JSON.parse(await readFile(cachePath, "utf8")).sources);
+
+  assert.equal((await processImages(options)).processed, 10);
+  const warm = await processImages(options);
+  assert.equal(warm.processed, 0);
+  assert.equal(warm.skipped, 10);
+  assert.equal((await manifestKeys()).length, 10);
+  assert.equal((await cacheKeys()).length, 10);
+
+  await writeFile(sourcePath, "not an image");
+  const tailEntry = JSON.parse(await readFile(manifestPath, "utf8")).images["src/images/img-07.png"];
+  const tailVariants = tailEntry.variants.map(({ file }) => path.join(rootDir, ".imagedist", file));
+  await chmod(paths[7], 0o000);
+  await Promise.all(tailVariants.map((filePath) => chmod(filePath, 0o000)));
+  await assert.rejects(() => processImages(options));
+  assert.equal((await manifestKeys()).length, 10, "failed run keeps warm manifest");
+  assert.equal((await cacheKeys()).length, 10, "failed run keeps warm cache");
+
+  await sharp({ create: { width: 700, height: 350, channels: 3, background: "#527faa" } }).png().toFile(sourcePath);
+  await chmod(paths[7], 0o644);
+  await Promise.all(tailVariants.map((filePath) => chmod(filePath, 0o644)));
+  const resumed = await processImages(options);
+  assert.equal(resumed.processed, 0, "all entries remained warm across the failed run");
+  assert.equal(resumed.skipped, 10);
+
+  await rm(paths[0]);
+  const cleaned = await processImages(options);
+  assert.equal(cleaned.imageCount, 9);
+  assert.ok(!(await manifestKeys()).includes("src/images/img-00.png"));
+  assert.ok(!(await cacheKeys()).includes("src/images/img-00.png"));
+});
+
 test("digest verification repairs same-size corruption with a restored mtime", async (t) => {
   const { rootDir } = await createProject();
   t.after(() => rm(rootDir, { recursive: true, force: true }));
