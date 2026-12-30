@@ -674,16 +674,18 @@ async function processImagesFromFiles(rawOptions, requestedFiles) {
     const cachePath = path.join(cacheDir, "cache.json");
     const oldManifest = await readJson(manifestPath, { version: MANIFEST_VERSION, images: {} });
     const oldCache = await readJson(cachePath, { version: CACHE_VERSION, sources: {} });
-    const incrementalRequest = requestedFiles !== undefined;
+    // Seed from prior state so partial checkpoints never erase entries for
+    // sources that a failed or interrupted run has not reached yet. Bulk runs
+    // remove stale keys only after a complete pass over the current sources.
     const manifest = {
       version: MANIFEST_VERSION,
-      images: incrementalRequest && oldManifest.images && typeof oldManifest.images === "object"
+      images: oldManifest.images && typeof oldManifest.images === "object"
         ? { ...oldManifest.images }
         : {},
     };
     const cache = {
       version: CACHE_VERSION,
-      sources: incrementalRequest && oldCache.sources && typeof oldCache.sources === "object"
+      sources: oldCache.sources && typeof oldCache.sources === "object"
         ? { ...oldCache.sources }
         : {},
     };
@@ -692,7 +694,7 @@ async function processImagesFromFiles(rawOptions, requestedFiles) {
 
     const pipeline = pipelineSettings(options);
 
-    const results = await mapConcurrent(files, concurrency, async (sourcePath) => {
+    const processSource = async (sourcePath) => {
       const relativePath = normalizeRelativePath(path.relative(rootDir, sourcePath));
       const cacheEntry = oldCache.sources?.[relativePath];
       const previousEntry = oldManifest.images?.[relativePath];
@@ -787,22 +789,55 @@ async function processImagesFromFiles(rawOptions, requestedFiles) {
           variants,
         },
       };
-    });
+    };
 
-    for (const { relativePath, entry, sourceInfo } of results) {
+    // Checkpoint completed results under the writer lock. An interrupted bulk
+    // run then leaves verified stat cache entries on disk instead of forcing
+    // the next run to digest-verify every already-written variant again.
+    const oldManifestJson = JSON.stringify(oldManifest, null, 2);
+    const oldCacheJson = JSON.stringify(oldCache, null, 2);
+    const writeState = async () => {
+      const manifestJson = `${JSON.stringify(manifest, null, 2)}\n`;
+      if (manifestJson !== `${oldManifestJson}\n`) await atomicWrite(manifestPath, manifestJson);
+      const cacheJson = `${JSON.stringify(cache, null, 2)}\n`;
+      if (cacheJson !== `${oldCacheJson}\n`) await atomicWrite(cachePath, cacheJson);
+    };
+    const recordResult = ({ relativePath, entry, sourceInfo }) => {
       manifest.images[relativePath] = entry;
       cache.sources[relativePath] = {
         fingerprint: entry.fingerprint,
         ...(sourceInfo ? { sourceSize: sourceInfo.size, sourceMtimeNs: sourceInfo.mtimeNs } : {}),
         autoRotate,
       };
+    };
+    const checkpointSize = Math.max(1, Math.min(200, Math.ceil(files.length / 8)));
+    for (let offset = 0; offset < files.length; offset += checkpointSize) {
+      const chunk = files.slice(offset, offset + checkpointSize);
+      const chunkResults = new Array(chunk.length);
+      try {
+        await mapConcurrent(chunk, concurrency, async (sourcePath, index) => {
+          chunkResults[index] = await processSource(sourcePath);
+        });
+      } catch (error) {
+        // Keep completed mates of the failing file verified for the next run.
+        for (const result of chunkResults) if (result) recordResult(result);
+        await writeState();
+        throw error;
+      }
+      for (const result of chunkResults) recordResult(result);
+      await writeState();
     }
-
-    const manifestJson = `${JSON.stringify(manifest, null, 2)}\n`;
-    const oldManifestJson = JSON.stringify(oldManifest, null, 2);
-    if (manifestJson !== `${oldManifestJson}\n`) await atomicWrite(manifestPath, manifestJson);
-    const cacheJson = `${JSON.stringify(cache, null, 2)}\n`;
-    if (cacheJson !== `${JSON.stringify(oldCache, null, 2)}\n`) await atomicWrite(cachePath, cacheJson);
+    if (requestedFiles === undefined) {
+      const currentPaths = new Set(files.map((sourcePath) =>
+        normalizeRelativePath(path.relative(rootDir, sourcePath))));
+      for (const relativePath of Object.keys(manifest.images)) {
+        if (!currentPaths.has(relativePath)) delete manifest.images[relativePath];
+      }
+      for (const relativePath of Object.keys(cache.sources)) {
+        if (!currentPaths.has(relativePath)) delete cache.sources[relativePath];
+      }
+    }
+    await writeState();
 
     return { processed, skipped, imageCount: files.length, manifestPath: reportedManifestPath, legacyPublicManifestPath };
   } finally {
