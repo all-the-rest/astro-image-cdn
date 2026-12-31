@@ -5,3 +5,5 @@ dist/
 .imagedist/
 .astro-image-cdn/
 coverage/
+
+.tear-failures/
